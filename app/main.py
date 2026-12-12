@@ -7,7 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .errors import MathError
-from .schemas import ErrorResponse, SolveRequest
+from .math_stub import solve_expression
+from .schemas import ErrorResponse, SolveRequest, SolveResponse
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
@@ -56,18 +57,14 @@ def health() -> dict[str, str]:
 @app.post(
     "/api/solve",
     tags=["solve"],
-    responses={501: {"model": ErrorResponse}},
+    response_model=SolveResponse,
+    responses={
+        422: {"model": ErrorResponse},
+        500: {"model": ErrorResponse},
+    },
 )
-def solve(payload: SolveRequest) -> JSONResponse:
-    return JSONResponse(
-        status_code=501,
-        content={
-            "error": {
-                "code": "NOT_IMPLEMENTED",
-                "message": "Математический модуль ещё не подключён",
-            }
-        },
-    )
+def solve(payload: SolveRequest) -> dict:
+    return solve_expression(payload.expression, payload.mode)
 
 
 @app.get("/", include_in_schema=False)
