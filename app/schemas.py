@@ -1,12 +1,17 @@
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+Expression = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=300),
+]
 
 
 class SolveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expression: str = Field(..., min_length=1, max_length=300)
+    expression: Expression
     mode: Literal["solve", "simplify", "expand"]
 
 
@@ -19,9 +24,10 @@ class Step(BaseModel):
 
 class GraphData(BaseModel):
     can_plot: bool
+    kind: Literal["function", "equation", "none"] = "none"
     reason: str | None = None
     expressions: list[dict[str, Any]] = Field(default_factory=list)
-    domain: dict[str, float] | None = None
+    domain: dict[str, int | float] | None = None
     samples: list[dict[str, float | None]] = Field(default_factory=list)
     features: dict[str, Any] | None = None
 

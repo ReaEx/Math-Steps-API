@@ -1,6 +1,9 @@
-fastapi
-uvicorn
-pydantic
-sympy
-pytest
-httpx
+fastapi==0.166.*
+uvicorn[standard]==0.56.*
+pydantic==2.14.*
+sympy==1.14.*
+pytest==9.2.*
+httpx==0.29.*
+python-multipart==0.0.*
+Pillow>=11.0
+python-dotenv>=1.0

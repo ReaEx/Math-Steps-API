@@ -28,10 +28,20 @@ _STUB: dict[tuple[str, str], dict] = {
                 "latex": "x = 2",
                 "explanation": "Делим обе части на 2.",
             },
+            {
+                "index": 4,
+                "title": "Проверяем",
+                "latex": "2 \\cdot 2 + 3 = 7",
+                "explanation": "Подставляем корень в исходное уравнение.",
+            },
         ],
         "graph_data": {
-            "can_plot": False,
-            "reason": "Уравнение не задаёт функцию y=f(x).",
+            "can_plot": True,
+            "kind": "equation",
+            "expressions": [{"latex": "2x - 4", "js": "2*x - 4"}],
+            "domain": {"xmin": -10, "xmax": 10},
+            "samples": [],
+            "features": {"roots": [2], "y_intercept": -4},
         },
         "warnings": [],
     },
@@ -46,6 +56,7 @@ _STUB: dict[tuple[str, str], dict] = {
         "steps": [],
         "graph_data": {
             "can_plot": True,
+            "kind": "function",
             "expressions": [{"latex": "5x - 4", "js": "5*x - 4"}],
             "domain": {"xmin": -10, "xmax": 10},
             "samples": [],
@@ -64,6 +75,7 @@ _STUB: dict[tuple[str, str], dict] = {
         "steps": [],
         "graph_data": {
             "can_plot": True,
+            "kind": "function",
             "expressions": [{"latex": "x^{2} + 4x + 4", "js": "x^2 + 4*x + 4"}],
             "domain": {"xmin": -10, "xmax": 10},
             "samples": [],
@@ -74,11 +86,13 @@ _STUB: dict[tuple[str, str], dict] = {
 }
 
 
+def _key(expression: str) -> str:
+    """Убираем любые пробелы: заглушка узнаёт пример в любой записи."""
+    return "".join(expression.split())
+
+
 def solve_expression(expression: str, mode: str) -> dict:
-    key = (expression.strip().replace(" ", ""), mode)
+    key = (_key(expression), mode)
     if key not in _STUB:
-        raise MathError(
-            "UNSUPPORTED",
-            "Демо-заглушка поддерживает только примеры из контракта",
-        )
+        raise MathError("UNSUPPORTED", "Этот тип не поддерживается")
     return _STUB[key]
