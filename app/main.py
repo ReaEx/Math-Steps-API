@@ -6,14 +6,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .api import router as api_router
 from .errors import MathError
-from .schemas import ErrorResponse, SolveRequest
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
 
 app = FastAPI(title="Math Steps API", version="0.1.0")
 app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
+app.include_router(api_router, prefix="/api")
 
 
 @app.exception_handler(RequestValidationError)
@@ -45,28 +46,6 @@ async def internal_error_handler(request: Request, exc: Exception) -> JSONRespon
     return JSONResponse(
         status_code=500,
         content={"error": {"code": "INTERNAL", "message": "Попробуйте ещё раз"}},
-    )
-
-
-@app.get("/api/health", tags=["system"])
-def health() -> dict[str, str]:
-    return {"status": "ok"}
-
-
-@app.post(
-    "/api/solve",
-    tags=["solve"],
-    responses={501: {"model": ErrorResponse}},
-)
-def solve(payload: SolveRequest) -> JSONResponse:
-    return JSONResponse(
-        status_code=501,
-        content={
-            "error": {
-                "code": "NOT_IMPLEMENTED",
-                "message": "Математический модуль ещё не подключён",
-            }
-        },
     )
 
 

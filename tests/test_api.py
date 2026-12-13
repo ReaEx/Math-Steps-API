@@ -1,0 +1,147 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+client = TestClient(app)
+
+TOP_LEVEL_KEYS = {
+    "expression",
+    "normalized",
+    "result",
+    "result_latex",
+    "steps",
+    "graph_data",
+    "warnings",
+}
+GRAPH_KEYS = {
+    "can_plot",
+    "kind",
+    "reason",
+    "expressions",
+    "domain",
+    "samples",
+    "features",
+}
+
+
+def test_health() -> None:
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_index() -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Math Steps API" in response.text
+
+
+def test_solve_linear() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3=7", "mode": "solve"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "x = 2"
+    assert len(body["steps"]) == 4
+    assert body["graph_data"]["can_plot"] is True
+    assert body["graph_data"]["kind"] == "equation"
+
+
+def test_simplify() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3x-4", "mode": "simplify"},
+    )
+    assert response.status_code == 200
+    assert response.json()["result"] == "5x - 4"
+
+
+def test_expand() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "(x+2)^2", "mode": "expand"},
+    )
+    assert response.status_code == 200
+    assert response.json()["result"] == "x^2 + 4x + 4"
+
+
+def test_contract_keys() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3=7", "mode": "solve"},
+    )
+    assert set(response.json()) == TOP_LEVEL_KEYS
+
+
+def test_graph_contract() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3x-4", "mode": "simplify"},
+    )
+    graph = response.json()["graph_data"]
+    assert set(graph) == GRAPH_KEYS
+    assert graph["kind"] == "function"
+    assert graph["can_plot"] is True
+    assert graph["domain"] == {"xmin": -10, "xmax": 10}
+    assert graph["expressions"][0]["js"] == "5*x - 4"
+
+
+def test_unsupported() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "x^2=4", "mode": "solve"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "UNSUPPORTED"
+
+
+def test_missing_expression() -> None:
+    response = client.post("/api/solve", json={"mode": "solve"})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "BAD_REQUEST"
+
+
+def test_blank_expression() -> None:
+    for expression in ("", "   ", "\t\n "):
+        response = client.post(
+            "/api/solve",
+            json={"expression": expression, "mode": "solve"},
+        )
+        assert response.status_code == 400, expression
+        assert response.json()["error"]["code"] == "BAD_REQUEST"
+
+
+def test_unknown_mode() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3=7", "mode": "unknown"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "BAD_REQUEST"
+
+
+def test_extra_field() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3=7", "mode": "solve", "unexpected": 1},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "BAD_REQUEST"
+
+
+def test_internal_error(monkeypatch) -> None:
+    def boom(expression: str, mode: str) -> dict:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.api.solve_expression", boom)
+    quiet_client = TestClient(app, raise_server_exceptions=False)
+    response = quiet_client.post(
+        "/api/solve",
+        json={"expression": "2x+3=7", "mode": "solve"},
+    )
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "INTERNAL", "message": "Попробуйте ещё раз"}
+    }
