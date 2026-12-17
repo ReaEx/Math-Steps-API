@@ -254,3 +254,24 @@ body {
   .layout { grid-template-columns: 1fr; }
   .graph-plot { max-height: 320px; overflow: hidden; }
 }
+/* --- API-ключ распознавания --------------------------------------- */
+.key-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px dashed var(--border);
+}
+.key-block label { font-size: 0.9rem; color: var(--muted); }
+.key-input {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.key-input:focus { border-color: var(--accent); }
+.key-hint { font-size: 0.78rem; color: var(--muted); }

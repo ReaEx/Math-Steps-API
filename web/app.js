@@ -3,14 +3,18 @@
 
   const API_SOLVE = "/api/solve";
   const API_PHOTO = "/api/solve-photo";
+  const API_STATUS = "/api/vision-status";
   const MOCK_URL = "mock_solve.json";
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
+  const KEY_STORAGE = "mathsteps.visionKey";
 
   const $ = (id) => document.getElementById(id);
+  const visionKeyInput = $("vision-key");
   const photoInput = $("photo-input");
   const photoPreviewWrap = $("photo-preview-wrap");
   const photoPreview = $("photo-preview");
   const photoBtn = $("photo-btn");
+  const fileName = $("file-name");
   const exprInput = $("expression");
   const solveBtn = $("solve-btn");
   const errorBox = $("error-box");
@@ -31,6 +35,30 @@
   let useMock = false;
   let graphInstance = null;
   let lastGraphData = null;
+
+  // Ключ живёт только в этой вкладке: sessionStorage, не localStorage,
+  // и никогда не уходит в наш бэкенд иначе как заголовком X-Vision-Key.
+  function loadKey() {
+    try {
+      return sessionStorage.getItem(KEY_STORAGE) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function saveKey(value) {
+    try {
+      if (value) sessionStorage.setItem(KEY_STORAGE, value);
+      else sessionStorage.removeItem(KEY_STORAGE);
+    } catch (_) { /* приватный режим — просто не запоминаем */ }
+  }
+
+  visionKeyInput.value = loadKey();
+  visionKeyInput.addEventListener("input", () => saveKey(visionKeyInput.value.trim()));
+
+  function visionKey() {
+    return visionKeyInput.value.trim();
+  }
 
   function setMode(next) {
     mode = next;
@@ -65,7 +93,7 @@
   function renderLatex(el, latex) {
     if (window.katex) {
       try { katex.render(latex, el, { throwOnError: false }); return; }
-      catch (_) { /* fallthrough */ }
+      catch (_) { /* fallback ниже */ }
     }
     el.textContent = latex;
   }
@@ -97,11 +125,16 @@
     const file = photoInput.files && photoInput.files[0];
     currentFile = null;
     photoBtn.disabled = true;
-    if (!file) { hide(photoPreviewWrap); return; }
+    if (!file) {
+      fileName.textContent = "Файл не выбран";
+      hide(photoPreviewWrap);
+      return;
+    }
 
     if (file.size > MAX_FILE_BYTES) {
       showError("Файл слишком большой. Максимум 5 МБ.");
       photoInput.value = "";
+      fileName.textContent = "Файл не выбран";
       hide(photoPreviewWrap);
       return;
     }
@@ -109,13 +142,14 @@
     if (!okTypes.includes(file.type)) {
       showError("Нужен JPEG, PNG или WEBP.");
       photoInput.value = "";
+      fileName.textContent = "Файл не выбран";
       hide(photoPreviewWrap);
       return;
     }
     currentFile = file;
+    fileName.textContent = file.name;
     photoBtn.disabled = false;
-    const url = URL.createObjectURL(file);
-    photoPreview.src = url;
+    photoPreview.src = URL.createObjectURL(file);
     show(photoPreviewWrap);
   });
 
@@ -123,24 +157,28 @@
     if (!currentFile) return;
     clearError();
     setLoading(true);
+
+    const headers = {};
+    const key = visionKey();
+    if (key) headers["X-Vision-Key"] = key;
+
     try {
       const fd = new FormData();
       fd.append("file", currentFile);
       fd.append("mode", mode);
-      const res = await fetch(API_PHOTO, { method: "POST", body: fd });
+      const res = await fetch(API_PHOTO, { method: "POST", body: fd, headers });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw data;
       handleSuccess(data);
     } catch (err) {
       const code = err && err.error && err.error.code;
-      if (code === "VISION_UNAVAILABLE") {
-        showError("Не удалось распознать. Сфотографируйте ровнее или введите текст.");
+      if (code === "VISION_UNAVAILABLE" && !key) {
+        showError("Введите API-ключ распознавания, чтобы работать с фото. Ручной ввод работает и без ключа.");
+        visionKeyInput.focus();
       } else {
         showError(messageFor(err));
       }
-      hide(loadingState);
-      solveBtn.disabled = false;
-      solveBtn.textContent = "Решить";
+      setLoading(false);
     }
   });
 
@@ -157,15 +195,12 @@
     clearError();
     setLoading(true);
 
-    const payload = { expression, mode };
     try {
-      const data = await postSolve(payload);
+      const data = await postSolve({ expression, mode });
       handleSuccess(data);
     } catch (err) {
       showError(messageFor(err));
-      hide(loadingState);
-      solveBtn.disabled = false;
-      solveBtn.textContent = "Решить";
+      setLoading(false);
     }
   });
 
@@ -180,12 +215,17 @@
       if (!res.ok) throw data;
       return data;
     } catch (err) {
+      // Бэкенд недоступен — показываем демо-ответ, но честно предупреждаем.
       if (!useMock) {
         useMock = true;
         try {
           const res = await fetch(MOCK_URL);
-          if (res.ok) return await res.json();
-        } catch (_) { /* ignore */ }
+          if (res.ok) {
+            const demo = await res.json();
+            demo.warnings = ["Бэкенд недоступен — показан демонстрационный ответ."];
+            return demo;
+          }
+        } catch (_) { /* нет и мока */ }
       }
       throw err;
     }
@@ -197,10 +237,10 @@
       PARSE_ERROR: "Не удалось разобрать выражение. Проверьте запись.",
       UNSUPPORTED: "Этот тип пока не поддерживается. Доступны полиномы с одной х.",
       TOO_COMPLEX: "Выражение слишком сложное.",
-      IMAGE_TOO_LARGE: "Файл слишком большой.",
+      IMAGE_TOO_LARGE: "Файл слишком большой. Максимум 5 МБ.",
       BAD_IMAGE: "Нужен JPEG, PNG или WEBP.",
       INTERNAL: "Попробуйте ещё раз.",
-      VISION_UNAVAILABLE: "Распознавание временно недоступно.",
+      VISION_UNAVAILABLE: "Распознавание недоступно: проверьте API-ключ и выбранную модель.",
     };
     const code = err && err.error && err.error.code;
     return map[code] || "Что-то пошло не так. Попробуйте ещё раз.";
@@ -209,7 +249,6 @@
   function handleSuccess(data) {
     setLoading(false);
     hide(emptyState);
-    hide(errorBox);
     show(resultContent);
 
     answerNormalized.textContent = data.normalized || data.expression || "";
@@ -256,9 +295,7 @@
 
   function setupGraph(graphData) {
     lastGraphData = graphData;
-    if (graphInstance) {
-      graphInstance = null;
-    }
+    graphInstance = null;
     graphPlot.innerHTML = "";
     hide(graphReason);
     hide(graphReset);
@@ -289,7 +326,7 @@
         });
         show(graphReset);
         return;
-      } catch (_) { /* fallthrough to samples */ }
+      } catch (_) { /* переходим на точки */ }
     }
 
     const samples = (graphData.samples || []).filter((p) => Number.isFinite(p.y));
@@ -305,7 +342,7 @@
         });
         show(graphReset);
         return;
-      } catch (_) { /* ignore */ }
+      } catch (_) { /* ниже сообщение */ }
     }
 
     graphReason.textContent = "Не удалось построить график.";
@@ -319,6 +356,15 @@
   window.addEventListener("resize", () => {
     if (lastGraphData && lastGraphData.can_plot) setupGraph(lastGraphData);
   });
+
+  // Необязательно: показать, какая модель настроена на сервере.
+  fetch(API_STATUS)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => {
+      if (!info || !info.model) return;
+      visionKeyInput.title = `Модель: ${info.model}`;
+    })
+    .catch(() => { /* статус не критичен */ });
 
   setMode("solve");
 })();
