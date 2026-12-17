@@ -1,0 +1,49 @@
+{
+  "expression": "2x+3=7",
+  "normalized": "2x + 3 = 7",
+  "result": "x = 2",
+  "result_latex": "x = 2",
+  "steps": [
+    {
+      "index": 1,
+      "title": "Переносим число",
+      "latex": "2x = 7 - 3",
+      "explanation": "Вычитаем 3 из обеих частей."
+    },
+    {
+      "index": 2,
+      "title": "Считаем",
+      "latex": "2x = 4",
+      "explanation": "Справа остаётся 4."
+    },
+    {
+      "index": 3,
+      "title": "Делим",
+      "latex": "x = 2",
+      "explanation": "Делим обе части на 2."
+    },
+    {
+      "index": 4,
+      "title": "Проверяем",
+      "latex": "2 \\cdot 2 + 3 = 7",
+      "explanation": "Подставляем корень."
+    }
+  ],
+  "graph_data": {
+    "can_plot": true,
+    "kind": "equation",
+    "expressions": [
+      { "latex": "2x+3-7", "js": "2*x+3-7" }
+    ],
+    "domain": { "xmin": -10, "xmax": 10 },
+    "samples": [
+      { "x": -10, "y": -24 },
+      { "x": 0, "y": -4 },
+      { "x": 2, "y": 0 },
+      { "x": 10, "y": 16 }
+    ],
+    "features": { "roots": [2], "y_intercept": -4 },
+    "reason": null
+  },
+  "warnings": []
+}
