@@ -1,8 +1,14 @@
+import base64
+
 from fastapi.testclient import TestClient
 
 from app.main import app
 
 client = TestClient(app)
+
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP8//8/AwMDEwMYAAAkBgMBXaJOiAAAAABJRU5ErkJggg=="
+)
 
 TOP_LEVEL_KEYS = {
     "expression",
@@ -145,3 +151,26 @@ def test_internal_error(monkeypatch) -> None:
     assert response.json() == {
         "error": {"code": "INTERNAL", "message": "Попробуйте ещё раз"}
     }
+
+
+def test_photo_solve(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.api.recognize_expression",
+        lambda data, mime: "2x+3=7",
+    )
+    response = client.post(
+        "/api/solve-photo",
+        files={"file": ("equation.png", TINY_PNG, "image/png")},
+        data={"mode": "solve"},
+    )
+    assert response.status_code == 200
+    assert response.json()["result"] == "x = 2"
+
+
+def test_photo_bad_mime() -> None:
+    response = client.post(
+        "/api/solve-photo",
+        files={"file": ("equation.txt", b"2x+3=7", "text/plain")},
+    )
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "BAD_IMAGE"
