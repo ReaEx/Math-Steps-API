@@ -53,6 +53,12 @@ def _parse_side(text: str):
         raise MathError("PARSE_ERROR", "Не удалось разобрать выражение") from exc
     if result.free_symbols - {X}:
         raise MathError("UNSUPPORTED", "Поддерживается только переменная x")
+    # ТЗ, таблица 9: дробь с x в знаменателе не поддерживается.
+    denominator = sp.together(result).as_numer_denom()[1]
+    if denominator.has(X):
+        raise MathError("UNSUPPORTED", "Дроби с x не поддерживаются")
+    if sum(1 for _ in sp.preorder_traversal(result)) > 200:
+        raise MathError("TOO_COMPLEX", "Выражение слишком сложное")
     return result
 
 
@@ -67,6 +73,28 @@ def _split(expression: str):
 
 def _plain(expr) -> str:
     return sp.sstr(expr).replace("**", "^").replace("*", "")
+
+
+def _substitution_latex(expr, value) -> str:
+    """Подстановка корня без вычисления: 2\\cdot 2 + 3 вместо 7."""
+    text = sp.sstr(expr).replace("**", "^").replace("*", " \\cdot ")
+    return text.replace("x", sp.sstr(value))
+
+
+def _verify(remainder, what: str) -> None:
+    """ТЗ §4.6: при провале проверки — INTERNAL, а не красивый неверный ответ."""
+    if sp.simplify(remainder) != 0:
+        raise MathError("INTERNAL", f"Не прошла проверка: {what}", 500)
+
+
+def _polynomial(expr, max_degree: int = 4):
+    try:
+        poly = sp.Poly(expr, X)
+    except sp.PolynomialError as exc:
+        raise MathError("UNSUPPORTED", "Поддерживаются только полиномы") from exc
+    if poly.degree() > max_degree:
+        raise MathError("TOO_COMPLEX", "Степень выше 4 не поддерживается")
+    return poly
 
 
 def _graph(expr, kind: str) -> dict:
@@ -149,7 +177,7 @@ def _linear_steps(lhs, rhs, poly) -> tuple[list[dict], object]:
         {
             "index": 4,
             "title": "Проверяем корень",
-            "latex": f"{sp.latex(lhs.subs(X, root))} = {sp.latex(rhs.subs(X, root))}",
+            "latex": f"{_substitution_latex(lhs, root)} = {sp.latex(rhs.subs(X, root))}",
             "explanation": "Подставляем корень в исходное уравнение.",
         },
     ]
@@ -238,7 +266,9 @@ def solve_expression(expression: str, mode: str) -> dict:
 
     if mode in {"simplify", "expand"}:
         source = lhs if rhs is None else lhs - rhs
+        _polynomial(source)
         result = sp.simplify(source) if mode == "simplify" else sp.expand(source)
+        _verify(source - result, "эквивалентность результата")
         graph = _graph(result, "function" if rhs is None else "equation")
         return _response(
             expression,
@@ -252,6 +282,7 @@ def solve_expression(expression: str, mode: str) -> dict:
 
     if rhs is None:
         result = sp.simplify(lhs)
+        _verify(lhs - result, "эквивалентность результата")
         return _response(
             expression,
             lhs,
@@ -275,14 +306,15 @@ def solve_expression(expression: str, mode: str) -> dict:
             _graph(expr, "equation"),
         )
 
-    try:
-        poly = sp.Poly(expr, X)
-    except sp.PolynomialError as exc:
-        raise MathError("UNSUPPORTED", "Поддерживаются только полиномы") from exc
+    poly = _polynomial(expr)
 
     degree = poly.degree()
 
     if degree == 0:
+        # Сюда попадаем только когда выражение не тождественный ноль.
+        # Страховка: если константа всё же ноль, ответ «нет решений» был бы неверным.
+        if sp.simplify(poly.nth(0)) == 0:
+            raise MathError("INTERNAL", "Не прошла проверка: отсутствие решений", 500)
         return _response(
             expression,
             lhs,
@@ -295,6 +327,7 @@ def solve_expression(expression: str, mode: str) -> dict:
 
     if degree == 1:
         steps, root = _linear_steps(lhs, rhs, poly)
+        _verify(lhs.subs(X, root) - rhs.subs(X, root), "корень линейного уравнения")
         return _response(
             expression,
             lhs,
@@ -307,6 +340,8 @@ def solve_expression(expression: str, mode: str) -> dict:
 
     if degree == 2:
         steps, result, result_latex = _quadratic_steps(lhs, rhs, poly)
+        for root in sp.solve(expr, X):
+            _verify(lhs.subs(X, root) - rhs.subs(X, root), "корень квадратного уравнения")
         return _response(
             expression,
             lhs,
