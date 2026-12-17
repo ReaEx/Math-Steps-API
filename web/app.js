@@ -11,6 +11,7 @@
   const photoPreviewWrap = $("photo-preview-wrap");
   const photoPreview = $("photo-preview");
   const photoBtn = $("photo-btn");
+  const fileNameEl = $("file-name");
   const exprInput = $("expression");
   const solveBtn = $("solve-btn");
   const errorBox = $("error-box");
@@ -19,6 +20,7 @@
   const resultContent = $("result-content");
   const answerNormalized = $("answer-normalized");
   const answerResult = $("answer-result");
+  const copyBtn = $("copy-answer");
   const stepsList = $("steps-list");
   const stepsEmpty = $("steps-empty");
   const graphTab = $("graph-tab");
@@ -28,9 +30,9 @@
 
   let mode = "solve";
   let currentFile = null;
-  let useMock = false;
   let graphInstance = null;
   let lastGraphData = null;
+  let currentDomain = { xmin: -10, xmax: 10 };
 
   function setMode(next) {
     mode = next;
@@ -46,7 +48,10 @@
     errorBox.textContent = msg;
     show(errorBox);
   }
-  function clearError() { errorBox.textContent = ""; hide(errorBox); }
+  function clearError() {
+    errorBox.textContent = "";
+    hide(errorBox);
+  }
 
   function setLoading(on) {
     if (on) {
@@ -64,10 +69,20 @@
 
   function renderLatex(el, latex) {
     if (window.katex) {
-      try { katex.render(latex, el, { throwOnError: false }); return; }
-      catch (_) { /* fallthrough */ }
+      try {
+        katex.render(latex, el, { throwOnError: false });
+        return;
+      } catch (_) { /* fallthrough */ }
     }
     el.textContent = latex;
+  }
+
+  async function fetchMock() {
+    const res = await fetch(MOCK_URL);
+    if (!res.ok) {
+      throw { error: { code: "INTERNAL", message: "mock недоступен" } };
+    }
+    return await res.json();
   }
 
   document.querySelectorAll(".tab").forEach((tab) => {
@@ -97,11 +112,17 @@
     const file = photoInput.files && photoInput.files[0];
     currentFile = null;
     photoBtn.disabled = true;
-    if (!file) { hide(photoPreviewWrap); return; }
+    fileNameEl.textContent = file ? file.name : "Файл не выбран";
+
+    if (!file) {
+      hide(photoPreviewWrap);
+      return;
+    }
 
     if (file.size > MAX_FILE_BYTES) {
       showError("Файл слишком большой. Максимум 5 МБ.");
       photoInput.value = "";
+      fileNameEl.textContent = "Файл не выбран";
       hide(photoPreviewWrap);
       return;
     }
@@ -109,13 +130,13 @@
     if (!okTypes.includes(file.type)) {
       showError("Нужен JPEG, PNG или WEBP.");
       photoInput.value = "";
+      fileNameEl.textContent = "Файл не выбран";
       hide(photoPreviewWrap);
       return;
     }
     currentFile = file;
     photoBtn.disabled = false;
-    const url = URL.createObjectURL(file);
-    photoPreview.src = url;
+    photoPreview.src = URL.createObjectURL(file);
     show(photoPreviewWrap);
   });
 
@@ -127,9 +148,15 @@
       const fd = new FormData();
       fd.append("file", currentFile);
       fd.append("mode", mode);
-      const res = await fetch(API_PHOTO, { method: "POST", body: fd });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw data;
+      let data;
+      try {
+        const res = await fetch(API_PHOTO, { method: "POST", body: fd });
+        data = await res.json().catch(() => ({}));
+        if (!res.ok) throw data;
+      } catch (err) {
+        if (err instanceof TypeError) data = await fetchMock();
+        else throw err;
+      }
       handleSuccess(data);
     } catch (err) {
       const code = err && err.error && err.error.code;
@@ -180,18 +207,16 @@
       if (!res.ok) throw data;
       return data;
     } catch (err) {
-      if (!useMock) {
-        useMock = true;
-        try {
-          const res = await fetch(MOCK_URL);
-          if (res.ok) return await res.json();
-        } catch (_) { /* ignore */ }
-      }
+      if (err instanceof TypeError) return await fetchMock();
       throw err;
     }
   }
 
   function messageFor(err) {
+    const code = err && err.error && err.error.code;
+    const serverMsg = err && err.error && err.error.message;
+    if (code && serverMsg) return serverMsg;
+
     const map = {
       BAD_REQUEST: "Проверьте запрос.",
       PARSE_ERROR: "Не удалось разобрать выражение. Проверьте запись.",
@@ -202,9 +227,26 @@
       INTERNAL: "Попробуйте ещё раз.",
       VISION_UNAVAILABLE: "Распознавание временно недоступно.",
     };
-    const code = err && err.error && err.error.code;
-    return map[code] || "Что-то пошло не так. Попробуйте ещё раз.";
+    if (code && map[code]) return map[code];
+
+    if (err instanceof TypeError) {
+      return "Сервер недоступен. Проверьте, что backend запущен.";
+    }
+    return "Сервер вернул неожиданный ответ. Попробуйте ещё раз.";
   }
+
+  copyBtn && copyBtn.addEventListener("click", async () => {
+    const text = (answerResult.textContent || "").trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      const old = copyBtn.textContent;
+      copyBtn.textContent = "Скопировано";
+      setTimeout(() => { copyBtn.textContent = old; }, 1500);
+    } catch (_) {
+      showError("Не удалось скопировать. Выделите ответ вручную.");
+    }
+  });
 
   function handleSuccess(data) {
     setLoading(false);
@@ -256,9 +298,7 @@
 
   function setupGraph(graphData) {
     lastGraphData = graphData;
-    if (graphInstance) {
-      graphInstance = null;
-    }
+    graphInstance = null;
     graphPlot.innerHTML = "";
     hide(graphReason);
     hide(graphReset);
@@ -274,8 +314,10 @@
     }
     graphTab.disabled = false;
 
-    const fn = graphData.expressions && graphData.expressions[0];
     const domain = graphData.domain || { xmin: -10, xmax: 10 };
+    currentDomain = { ...domain };
+
+    const fn = graphData.expressions && graphData.expressions[0];
 
     if (fn && typeof functionPlot === "function" && window.math) {
       try {
@@ -284,9 +326,10 @@
           width: graphPlot.clientWidth || 480,
           height: 300,
           grid: true,
-          xAxis: { domain: [domain.xmin, domain.xmax] },
+          xAxis: { domain: [currentDomain.xmin, currentDomain.xmax] },
           data: [{ fn: fn.js, color: "#2563eb" }],
         });
+        attachZoomPan();
         show(graphReset);
         return;
       } catch (_) { /* fallthrough to samples */ }
@@ -300,9 +343,14 @@
           width: graphPlot.clientWidth || 480,
           height: 300,
           grid: true,
-          xAxis: { domain: [domain.xmin, domain.xmax] },
-          data: [{ points: samples.map((p) => [p.x, p.y]), fnType: "points", color: "#2563eb" }],
+          xAxis: { domain: [currentDomain.xmin, currentDomain.xmax] },
+          data: [{
+            points: samples.map((p) => [p.x, p.y]),
+            fnType: "points",
+            color: "#2563eb",
+          }],
         });
+        attachZoomPan();
         show(graphReset);
         return;
       } catch (_) { /* ignore */ }
@@ -312,12 +360,47 @@
     show(graphReason);
   }
 
+  function attachZoomPan() {
+    if (!graphInstance || !graphInstance.root) return;
+    const root = graphInstance.root;
+    const hasZoom = typeof root.on === "function" || root.__zoom;
+    if (!hasZoom) {
+      root.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.1 : 0.9;
+        const mid = (currentDomain.xmin + currentDomain.xmax) / 2;
+        const half = ((currentDomain.xmax - currentDomain.xmin) / 2) * factor;
+        currentDomain = { xmin: mid - half, xmax: mid + half };
+        redrawGraph();
+      }, { passive: false });
+    }
+  }
+
+  function redrawGraph() {
+    if (!lastGraphData || !lastGraphData.can_plot) return;
+    const fn = lastGraphData.expressions && lastGraphData.expressions[0];
+    graphPlot.innerHTML = "";
+    if (fn && typeof functionPlot === "function") {
+      graphInstance = functionPlot({
+        target: graphPlot,
+        width: graphPlot.clientWidth || 480,
+        height: 300,
+        grid: true,
+        xAxis: { domain: [currentDomain.xmin, currentDomain.xmax] },
+        data: [{ fn: fn.js, color: "#2563eb" }],
+      });
+    }
+  }
+
   graphReset && graphReset.addEventListener("click", () => {
-    if (lastGraphData) setupGraph(lastGraphData);
+    if (!lastGraphData) return;
+    const domain = lastGraphData.domain || { xmin: -10, xmax: 10 };
+    currentDomain = { ...domain };
+    redrawGraph();
   });
 
   window.addEventListener("resize", () => {
-    if (lastGraphData && lastGraphData.can_plot) setupGraph(lastGraphData);
+    if (lastGraphData && lastGraphData.can_plot) redrawGraph();
   });
 
   setMode("solve");

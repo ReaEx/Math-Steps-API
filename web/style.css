@@ -217,6 +217,12 @@ body {
 }
 .answer-result { font-size: 1.4rem; }
 
+.copy-btn {
+  margin-top: 12px;
+  padding: 6px 12px;
+  font-size: 0.9rem;
+}
+
 .steps-list {
   list-style: none;
   padding: 0;

@@ -33,16 +33,28 @@
     "can_plot": true,
     "kind": "equation",
     "expressions": [
-      { "latex": "2x+3-7", "js": "2*x+3-7" }
+      {
+        "latex": "2x+3-7",
+        "js": "2*x+3-7"
+      }
     ],
-    "domain": { "xmin": -10, "xmax": 10 },
+    "domain": {
+      "xmin": -10,
+      "xmax": 10
+    },
     "samples": [
       { "x": -10, "y": -24 },
-      { "x": 0, "y": -4 },
-      { "x": 2, "y": 0 },
-      { "x": 10, "y": 16 }
+      { "x": -5,  "y": -14 },
+      { "x": 0,   "y": -4 },
+      { "x": 1,   "y": -2 },
+      { "x": 2,   "y": 0 },
+      { "x": 5,   "y": 8 },
+      { "x": 10,  "y": 16 }
     ],
-    "features": { "roots": [2], "y_intercept": -4 },
+    "features": {
+      "roots": [2],
+      "y_intercept": -4
+    },
     "reason": null
   },
   "warnings": []
