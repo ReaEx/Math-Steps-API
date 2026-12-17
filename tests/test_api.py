@@ -24,6 +24,10 @@ TOP_LEVEL_KEYS = {
 }
 
 
+def fake_recognize(data, mime, api_key=None):
+    return "2x+3=7"
+
+
 def test_health() -> None:
     response = client.get("/api/health")
     assert response.status_code == 200
@@ -34,6 +38,21 @@ def test_index() -> None:
     response = client.get("/")
     assert response.status_code == 200
     assert "Math Steps API" in response.text
+
+
+def test_static_assets_served_from_root() -> None:
+    for asset in ("/style.css", "/app.js", "/mock_solve.json"):
+        response = client.get(asset)
+        assert response.status_code == 200, asset
+
+
+def test_vision_status_hides_key(monkeypatch) -> None:
+    monkeypatch.setenv("VISION_API_KEY", "super-secret-key")
+    response = client.get("/api/vision-status")
+    assert response.status_code == 200
+    body = response.json()
+    assert "super-secret-key" not in response.text
+    assert body["has_env_key"] is True
 
 
 def test_solve_linear() -> None:
@@ -133,10 +152,7 @@ def test_unknown_mode() -> None:
 
 
 def test_photo_solve(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "app.api.recognize_expression",
-        lambda data, mime: "2x+3=7",
-    )
+    monkeypatch.setattr("app.api.recognize_expression", fake_recognize)
     response = client.post(
         "/api/solve-photo",
         files={"file": ("equation.png", TINY_PNG, "image/png")},
@@ -144,6 +160,24 @@ def test_photo_solve(monkeypatch) -> None:
     )
     assert response.status_code == 200
     assert response.json()["result"] == "x = 2"
+
+
+def test_photo_uses_key_from_header(monkeypatch) -> None:
+    seen = {}
+
+    def spy(data, mime, api_key=None):
+        seen["key"] = api_key
+        return "2x+3=7"
+
+    monkeypatch.setattr("app.api.recognize_expression", spy)
+    response = client.post(
+        "/api/solve-photo",
+        files={"file": ("equation.png", TINY_PNG, "image/png")},
+        data={"mode": "solve"},
+        headers={"X-Vision-Key": "user-key-123"},
+    )
+    assert response.status_code == 200
+    assert seen["key"] == "user-key-123"
 
 
 def test_photo_bad_mime() -> None:
@@ -156,10 +190,7 @@ def test_photo_bad_mime() -> None:
 
 
 def test_photo_too_large(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "app.api.recognize_expression",
-        lambda data, mime: "2x+3=7",
-    )
+    monkeypatch.setattr("app.api.recognize_expression", fake_recognize)
     big = b"\x00" * (5 * 1024 * 1024 + 1)
     response = client.post(
         "/api/solve-photo",
@@ -170,10 +201,7 @@ def test_photo_too_large(monkeypatch) -> None:
 
 
 def test_photo_bad_mode(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "app.api.recognize_expression",
-        lambda data, mime: "2x+3=7",
-    )
+    monkeypatch.setattr("app.api.recognize_expression", fake_recognize)
     response = client.post(
         "/api/solve-photo",
         files={"file": ("equation.png", TINY_PNG, "image/png")},
@@ -183,7 +211,7 @@ def test_photo_bad_mode(monkeypatch) -> None:
     assert response.json()["error"]["code"] == "BAD_REQUEST"
 
 
-def test_photo_without_key(monkeypatch) -> None:
+def test_photo_without_any_key(monkeypatch) -> None:
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("VISION_API_KEY", raising=False)
     with pytest.raises(MathError) as exc_info:
@@ -192,17 +220,49 @@ def test_photo_without_key(monkeypatch) -> None:
     assert exc_info.value.code == "VISION_UNAVAILABLE"
 
 
-def test_photo_vision_api_down(monkeypatch) -> None:
+def test_photo_key_from_argument_overrides_env(monkeypatch) -> None:
     import httpx
 
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("VISION_API_KEY", "env-key")
+    captured = {}
+
+    def fake_post(self, url, headers=None, json=None, **kwargs):
+        captured["auth"] = headers["Authorization"]
+        request = httpx.Request("POST", url)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "2x+3=7"}}]},
+            request=request,
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    result = recognize_expression(TINY_PNG, "image/png", "user-key-123")
+    assert result == "2x+3=7"
+    assert captured["auth"] == "Bearer user-key-123"
+
+
+def test_photo_invalid_key_returns_503(monkeypatch) -> None:
+    import httpx
+
+    def fake_post(self, url, headers=None, json=None, **kwargs):
+        request = httpx.Request("POST", url)
+        return httpx.Response(401, json={"error": "bad key"}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    with pytest.raises(MathError) as exc_info:
+        recognize_expression(TINY_PNG, "image/png", "wrong-key")
+    assert exc_info.value.status_code == 503
+
+
+def test_photo_vision_api_down(monkeypatch) -> None:
+    import httpx
 
     def boom(self, *args, **kwargs):
         raise httpx.ConnectError("down")
 
     monkeypatch.setattr(httpx.Client, "post", boom)
     with pytest.raises(MathError) as exc_info:
-        recognize_expression(TINY_PNG, "image/png")
+        recognize_expression(TINY_PNG, "image/png", "any-key")
     assert exc_info.value.status_code == 503
 
 

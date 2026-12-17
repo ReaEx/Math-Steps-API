@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -13,7 +13,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = BASE_DIR / "web"
 
 app = FastAPI(title="Math Steps API", version="0.1.0")
-app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
+
+# API и докуменация регистрируются до монтирования статики на "/",
+# иначе монтирование перехватит /api/*, /docs и /openapi.json.
 app.include_router(api_router, prefix="/api")
 
 
@@ -49,6 +51,7 @@ async def internal_error_handler(request: Request, exc: Exception) -> JSONRespon
     )
 
 
-@app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(WEB_DIR / "index.html")
+# html=True: "/" отдаёт web/index.html, а "/style.css" и "/app.js" — соседние
+# файлы из web/. Именно поэтому относительные пути в index.html работают,
+# а не 404, как было с mount("/web").
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

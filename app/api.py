@@ -1,12 +1,12 @@
 from io import BytesIO
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, File, Form, Header, UploadFile
 from PIL import Image
 
 from .errors import MathError
 from .math_engine import solve_expression
 from .schemas import ErrorResponse, SolveRequest, SolveResponse
-from .vision import recognize_expression
+from .vision import recognize_expression, vision_settings
 
 Image.MAX_IMAGE_PIXELS = 25_000_000
 MAX_BYTES = 5 * 1024 * 1024
@@ -18,6 +18,12 @@ router = APIRouter()
 @router.get("/health", tags=["system"])
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@router.get("/vision-status", tags=["system"])
+def vision_status() -> dict[str, object]:
+    """Какая модель и адрес используются. Ключ никогда не возвращается."""
+    return vision_settings()
 
 
 @router.post(
@@ -49,6 +55,7 @@ def solve(payload: SolveRequest) -> dict:
 def solve_photo(
     file: UploadFile = File(...),
     mode: str = Form("solve"),
+    x_vision_key: str | None = Header(default=None, alias="X-Vision-Key"),
 ) -> dict:
     if mode not in {"solve", "simplify", "expand"}:
         raise MathError("BAD_REQUEST", "Неизвестный mode", 400)
@@ -67,5 +74,5 @@ def solve_photo(
     except Exception as exc:
         raise MathError("BAD_IMAGE", "Файл повреждён или не является изображением", 415) from exc
 
-    expression = recognize_expression(data, mime)
+    expression = recognize_expression(data, mime, x_vision_key)
     return solve_expression(expression, mode)
