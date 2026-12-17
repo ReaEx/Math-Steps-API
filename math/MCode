@@ -1,0 +1,513 @@
+from __future__ import annotations
+import re
+import sympy as sp
+from sympy.parsing.sympy_parser import (
+    convert_xor,
+    implicit_multiplication_application,
+    parse_expr,
+    standard_transformations,
+)
+
+# ============================================================================
+# 1. app/errors.py — ошибки парсера и математики
+# ============================================================================
+
+class MathError(Exception):
+    """Ошибка математики/парсера.
+
+    code    — код из Таблицы 7 ТЗ (PARSE_ERROR, UNSUPPORTED, TOO_COMPLEX,
+              BAD_REQUEST, INTERNAL, ...).
+    message — человекочитаемый текст для пользователя.
+    status  — HTTP-статус по умолчанию (400/422/500).
+    """
+
+    def __init__(self, code: str, message: str, status: int = 422) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+    def to_dict(self) -> dict:
+        """Формат ошибки по Листингу 5 ТЗ."""
+        return {"error": {"code": self.code, "message": self.message}}
+
+
+# ============================================================================
+# 2. math/parser.py — текст → SymPy
+# ============================================================================
+
+X = sp.Symbol("x")
+
+MODES = {"solve", "simplify", "expand"}
+
+TRANSFORMS = standard_transformations + (
+    implicit_multiplication_application,
+    convert_xor,
+)
+
+# Разрешённые символы по Таблице 9: числа, x, операции, скобки, '=' и пробел.
+ALLOWED = set("0123456789xX+-*/^().= ")
+
+# Лимиты из раздела 4.1.
+MAX_LENGTH = 300
+MAX_DEGREE = 4
+MAX_NODES = 200
+
+
+def clean(text: str) -> str:
+    """Нормализовать строку и проверить базовые лимиты."""
+    text = text.strip()
+    text = text.replace("−", "-").replace("×", "*").replace("÷", "/")
+
+    if not text:
+        raise MathError("PARSE_ERROR", "Пустое выражение")
+
+    if len(text) > MAX_LENGTH:
+        raise MathError("TOO_COMPLEX", "Выражение слишком длинное")
+
+    if any(ch not in ALLOWED for ch in text):
+        raise MathError(
+            "UNSUPPORTED",
+            "Допустимы только числа, x и + - * / ^",
+        )
+
+    text = text.replace(" ", "").replace("^", "**")
+
+    # Неявное умножение: 2x, 2(x), x(, )(, )x, )(.
+    text = re.sub(r"(?<=\d)(?=x|\()", "*", text)
+    text = re.sub(r"(?<=x)(?=\()", "*", text)
+    text = re.sub(r"(?<=\))(?=x|\()", "*", text)
+
+    return text
+
+
+def parse_side(text: str):
+    """Разобрать одну сторону выражения (без '=')."""
+    try:
+        result = parse_expr(
+            clean(text),
+            local_dict={"x": X},
+            transformations=TRANSFORMS,
+            evaluate=True,
+        )
+    except MathError:
+        raise
+    except Exception as exc:
+        raise MathError("PARSE_ERROR", "Не удалось разобрать выражение") from exc
+
+    extra = result.free_symbols - {X}
+    if extra:
+        raise MathError(
+            "UNSUPPORTED",
+            "Поддерживается только переменная x",
+        )
+
+    return result
+
+
+def split_equation(expression: str):
+    """Вернуть (lhs, rhs|None). Максимум один знак '='."""
+    if expression.count("=") > 1:
+        raise MathError("UNSUPPORTED", "Поддерживается одно равенство")
+
+    if "=" in expression:
+        left, right = expression.split("=", 1)
+        return parse_side(left), parse_side(right)
+
+    return parse_side(expression), None
+
+
+def check_limits(expr) -> None:
+    """Проверить степень и число узлов (лимиты раздела 4.1)."""
+    try:
+        poly = sp.Poly(expr, X)
+    except sp.PolynomialError:
+        return
+
+    if poly.degree() > MAX_DEGREE:
+        raise MathError("TOO_COMPLEX", "Степень выше допустимой")
+
+    if sp.count_ops(expr) > MAX_NODES:
+        raise MathError("TOO_COMPLEX", "Выражение слишком сложное")
+
+
+# ============================================================================
+# 3. math/steps.py — шаги линейных и квадратных
+# ============================================================================
+
+def _plain(expr) -> str:
+    """SymPy-выражение → человекочитаемая строка с '^' и без '*'."""
+    return sp.sstr(expr).replace("**", "^").replace("*", "")
+
+
+def linear_steps(lhs, rhs, poly) -> tuple[list[dict], object]:
+    """Шаги линейного уравнения. Возвращает (steps, root)."""
+    a, b = poly.all_coeffs()
+    root = sp.simplify(-b / a)
+    standard = sp.expand(lhs - rhs)
+
+    steps = [
+        {
+            "index": 1,
+            "title": "Переносим всё в одну часть",
+            "latex": sp.latex(sp.Eq(standard, 0)),
+            "explanation": "Приводим уравнение к виду ax + b = 0.",
+        },
+        {
+            "index": 2,
+            "title": "Переносим число",
+            "latex": sp.latex(sp.Eq(a * X, -b)),
+            "explanation": f"Свободный член {sp.latex(b)} переносим вправо.",
+        },
+        {
+            "index": 3,
+            "title": "Делим на коэффициент",
+            "latex": sp.latex(sp.Eq(X, root)),
+            "explanation": f"Делим обе части на {sp.sstr(a)}.",
+        },
+        {
+            "index": 4,
+            "title": "Проверяем корень",
+            "latex": f"{sp.latex(lhs.subs(X, root))} = {sp.latex(rhs.subs(X, root))}",
+            "explanation": "Подставляем корень в исходное уравнение.",
+        },
+    ]
+    return steps, root
+
+
+def quadratic_steps(lhs, rhs, poly) -> tuple[list[dict], str, str, list]:
+    """Шаги квадратного уравнения.
+
+    Возвращает (steps, result, result_latex, roots).
+    roots — список действительных корней (может быть пустым).
+    """
+    a, b, c = poly.all_coeffs()
+    standard = sp.expand(lhs - rhs)
+    discriminant = sp.simplify(b * b - 4 * a * c)
+
+    steps = [
+        {
+            "index": 1,
+            "title": "Стандартный вид",
+            "latex": sp.latex(sp.Eq(standard, 0)),
+            "explanation": "Переносим всё в левую часть и сравниваем с ax^2 + bx + c = 0.",
+        },
+        {
+            "index": 2,
+            "title": "Коэффициенты",
+            "latex": f"a = {sp.latex(a)},\\ b = {sp.latex(b)},\\ c = {sp.latex(c)}",
+            "explanation": "Выписываем a, b и c.",
+        },
+        {
+            "index": 3,
+            "title": "Дискриминант",
+            "latex": (
+                f"D = {sp.latex(b)}^2 - 4 \\cdot {sp.latex(a)} \\cdot "
+                f"{sp.latex(c)} = {sp.latex(discriminant)}"
+            ),
+            "explanation": "Считаем D = b^2 - 4ac.",
+        },
+    ]
+
+    if discriminant.is_negative:
+        steps.append(
+            {
+                "index": 4,
+                "title": "Проверяем дискриминант",
+                "latex": f"D = {sp.latex(discriminant)} < 0",
+                "explanation": "D < 0 — действительных корней нет.",
+            }
+        )
+        return steps, "нет действительных корней", "\\varnothing", []
+
+    if discriminant == 0:
+        root = sp.simplify(-b / (2 * a))
+        steps.append(
+            {
+                "index": 4,
+                "title": "Находим корень",
+                "latex": sp.latex(sp.Eq(X, root)),
+                "explanation": "При D = 0 корень один.",
+            }
+        )
+        return steps, f"x = {_plain(root)}", sp.latex(sp.Eq(X, root)), [root]
+
+    root1 = sp.simplify((-b - sp.sqrt(discriminant)) / (2 * a))
+    root2 = sp.simplify((-b + sp.sqrt(discriminant)) / (2 * a))
+
+    steps.append(
+        {
+            "index": 4,
+            "title": "Формула корней",
+            "latex": (
+                f"x_{{1,2}} = \\frac{{-({sp.latex(b)}) \\pm "
+                f"\\sqrt{{{sp.latex(discriminant)}}}}}"
+                f"{{2 \\cdot {sp.latex(a)}}}"
+            ),
+            "explanation": "Подставляем коэффициенты в формулу корней.",
+        }
+    )
+    steps.append(
+        {
+            "index": 5,
+            "title": "Ответ",
+            "latex": f"x_1 = {sp.latex(root1)},\\ x_2 = {sp.latex(root2)}",
+            "explanation": "Указываем оба корня.",
+        }
+    )
+
+    result = f"x_1 = {_plain(root1)}, x_2 = {_plain(root2)}"
+    result_latex = f"{sp.latex(sp.Eq(X, root1))},\\ {sp.latex(sp.Eq(X, root2))}"
+    return steps, result, result_latex, [root1, root2]
+
+
+# ============================================================================
+# 4. math/graph.py — graph_data и JS-принтер
+# ============================================================================
+
+_JS_ALLOWED = re.compile(r"^[0-9xX+\-*/^().\s]*$")
+
+
+def _js_expression(expr) -> str | None:
+    """SymPy → строка для mathjs. None, если не проходит JS-принтер."""
+    raw = sp.sstr(expr).replace("**", "^").replace(" ", "")
+
+    if not _JS_ALLOWED.match(raw):
+        return None
+
+    for tok in re.findall(r"[A-Za-z_]+", raw):
+        if tok.lower() not in {"x", "pi"}:
+            return None
+
+    return raw
+
+
+def _samples(expr, xmin=-10.0, xmax=10.0, count=201) -> list[dict]:
+    """До 201 точки {x, y} для fallback-графика."""
+    step = (xmax - xmin) / (count - 1)
+    out: list[dict] = []
+    for i in range(count):
+        xv = xmin + i * step
+        yv = expr.subs(X, xv)
+        if getattr(yv, "is_real", False):
+            try:
+                out.append({"x": round(xv, 2), "y": round(float(yv), 6)})
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def _real_roots(expr) -> list[float]:
+    roots: list[float] = []
+    try:
+        for root in sp.solve(expr, X):
+            if getattr(root, "is_real", False):
+                try:
+                    roots.append(round(float(root), 6))
+                except (TypeError, ValueError):
+                    continue
+    except Exception:
+        pass
+    return roots
+
+
+def _y_intercept(expr) -> float | None:
+    y0 = expr.subs(X, 0)
+    if getattr(y0, "is_real", False):
+        try:
+            return round(float(y0), 6)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def build_graph(expr, kind: str) -> dict:
+    """Собрать graph_data по формату Таблицы 13."""
+    if not expr.has(X):
+        return {
+            "can_plot": False,
+            "kind": "none",
+            "reason": "В выражении нет x.",
+        }
+
+    js = _js_expression(expr)
+    if js is None:
+        return {
+            "can_plot": False,
+            "kind": "none",
+            "reason": "Выражение содержит функции, которые не поддерживаются на графике.",
+        }
+
+    try:
+        samples = _samples(expr)
+        roots = _real_roots(expr)
+        y_intercept = _y_intercept(expr)
+    except Exception:
+        return {
+            "can_plot": False,
+            "kind": "none",
+            "reason": "Не удалось подготовить данные графика.",
+        }
+
+    return {
+        "can_plot": True,
+        "kind": kind,
+        "expressions": [{"latex": sp.latex(expr), "js": js}],
+        "domain": {"xmin": -10, "xmax": 10},
+        "samples": samples,
+        "features": {"roots": roots, "y_intercept": y_intercept},
+        "reason": None,
+    }
+
+
+# ============================================================================
+# 5. math/solver.py — solve / simplify / expand
+# ============================================================================
+
+def _response(expression, lhs, rhs, result, result_latex, steps, graph) -> dict:
+    normalized = (
+        f"{_plain(lhs)} = {_plain(rhs)}" if rhs is not None else _plain(lhs)
+    )
+    return {
+        "expression": expression,
+        "normalized": normalized,
+        "result": result,
+        "result_latex": result_latex,
+        "steps": steps,
+        "graph_data": graph,
+        "warnings": [],
+    }
+
+
+def _check_root(expr, root) -> None:
+    """Проверка корня: остаток должен быть нулём (раздел 4.6)."""
+    if sp.simplify(expr.subs(X, root)) != 0:
+        raise MathError("INTERNAL", "Проверка корня не прошла", 500)
+
+
+def _handle_solve(expression, lhs, rhs) -> dict:
+    if rhs is None:
+        expr, rhs_for_resp = sp.expand(lhs), sp.Integer(0)
+    else:
+        expr, rhs_for_resp = sp.expand(lhs - rhs), rhs
+
+    check_limits(expr)
+
+    if sp.simplify(expr) == 0:
+        return _response(
+            expression, lhs, rhs_for_resp,
+            "x — любое число", "x \\in \\mathbb{R}",
+            [], build_graph(expr, "equation"),
+        )
+
+    try:
+        poly = sp.Poly(expr, X)
+    except sp.PolynomialError as exc:
+        raise MathError("UNSUPPORTED", "Поддерживаются только полиномы") from exc
+
+    degree = poly.degree()
+
+    if degree == 0:
+        return _response(
+            expression, lhs, rhs_for_resp,
+            "нет решений", "\\varnothing",
+            [], build_graph(expr, "equation"),
+        )
+
+    if degree == 1:
+        steps, root = linear_steps(lhs, rhs_for_resp, poly)
+        _check_root(expr, root)
+        return _response(
+            expression, lhs, rhs_for_resp,
+            f"x = {_plain(root)}", sp.latex(sp.Eq(X, root)),
+            steps, build_graph(expr, "equation"),
+        )
+
+    if degree == 2:
+        steps, result, result_latex, roots = quadratic_steps(
+            lhs, rhs_for_resp, poly
+        )
+        for root in roots:
+            _check_root(expr, root)
+        return _response(
+            expression, lhs, rhs_for_resp,
+            result, result_latex,
+            steps, build_graph(expr, "equation"),
+        )
+
+    raise MathError(
+        "UNSUPPORTED",
+        "Пока поддерживаются линейные и квадратные уравнения",
+    )
+
+
+def _handle_simplify_expand(expression, lhs, rhs, mode) -> dict:
+    source = lhs if rhs is None else lhs - rhs
+    check_limits(source)
+
+    result = sp.simplify(source) if mode == "simplify" else sp.expand(source)
+
+    if sp.simplify(source - result) != 0:
+        raise MathError("INTERNAL", "Проверка результата не прошла", 500)
+
+    kind = "function" if rhs is None else "equation"
+    return _response(
+        expression, lhs, rhs,
+        _plain(result), sp.latex(result),
+        [], build_graph(result, kind),
+    )
+
+
+def solve_expression(expression: str, mode: str) -> dict:
+    """Вернуть ответ, шаги и graph_data. Бросить MathError при ошибке."""
+    if mode not in MODES:
+        raise MathError("BAD_REQUEST", "Неизвестный mode", 400)
+
+    lhs, rhs = split_equation(expression)
+
+    if mode in {"simplify", "expand"}:
+        return _handle_simplify_expand(expression, lhs, rhs, mode)
+
+    if rhs is None:
+        check_limits(lhs)
+        result = sp.simplify(lhs)
+        if sp.simplify(lhs - result) != 0:
+            raise MathError("INTERNAL", "Проверка результата не прошла", 500)
+        return _response(
+            expression, lhs, None,
+            _plain(result), sp.latex(result),
+            [], build_graph(result, "function"),
+        )
+
+    return _handle_solve(expression, lhs, rhs)
+
+__all__ = [
+    "MathError",
+    "solve_expression",
+    "linear_steps",
+    "quadratic_steps",
+    "build_graph",
+    "X",
+    "MODES",
+]
+
+if __name__ == "__main__":
+    import json
+
+    samples = [
+        ("2x+3=7", "solve"),
+        ("x^2-5x+6=0", "solve"),
+        ("x^2+1=0", "solve"),
+        ("2x+3x-4", "simplify"),
+        ("(x+2)^2", "expand"),
+        ("x^2-4", "simplify"),
+        ("x+y=2", "solve"),
+        ("sin(x)=0", "solve"),
+    ]
+    for expr, mode in samples:
+        try:
+            res = solve_expression(expr, mode)
+            print(f"\n=== {expr} [{mode}] ===")
+            print(json.dumps(res, ensure_ascii=False, indent=2)[:600])
+        except MathError as e:
+            print(f"\n=== {expr} [{mode}] === ERROR {e.code}: {e.message}")
