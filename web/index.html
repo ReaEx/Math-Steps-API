@@ -29,6 +29,16 @@
 
   <main class="layout">
     <section class="panel input-panel" aria-label="Ввод выражения">
+      <div class="key-block">
+        <label for="vision-key">API-ключ распознавания</label>
+        <input id="vision-key" class="key-input" type="password"
+               placeholder="Ключ Polza.ai" autocomplete="off" spellcheck="false" />
+        <div class="key-hint">
+          Нужен только для фото. Хранится в этой вкладке браузера и на сервер
+          не записывается.
+        </div>
+      </div>
+
       <div class="photo-block">
         <span class="photo-label">Распознать по фото</span>
         <input id="photo-input" type="file" accept="image/*"
