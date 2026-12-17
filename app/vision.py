@@ -1,3 +1,5 @@
+"""Минимальный клиент vision-модели для распознавания выражения на фото."""
+
 from __future__ import annotations
 
 import base64
@@ -78,7 +80,7 @@ def recognize_expression(image: bytes, mime_type: str) -> str:
     try:
         content = response.json()["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise MathError("OCR_FAILED", "Не удалось распознать выражение", 422) from exc
+        raise MathError("PARSE_ERROR", "Не удалось распознать выражение", 422) from exc
 
     if isinstance(content, list):
         text = "".join(
@@ -95,7 +97,7 @@ def recognize_expression(image: bytes, mime_type: str) -> str:
     text = text.splitlines()[0].strip() if text else ""
 
     if not text or text.upper().startswith("UNREADABLE"):
-        raise MathError("OCR_FAILED", "Не удалось распознать выражение", 422)
+        raise MathError("PARSE_ERROR", "Не удалось распознать выражение", 422)
     if len(text) > 300:
-        raise MathError("OCR_FAILED", "Выражение слишком длинное", 422)
+        raise MathError("PARSE_ERROR", "Выражение слишком длинное", 422)
     return text
