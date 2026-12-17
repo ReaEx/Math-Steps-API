@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Form, UploadFile
 from PIL import Image
 
 from .errors import MathError
-from .math_stub import solve_expression
+from .math_engine import solve_expression
 from .schemas import ErrorResponse, SolveRequest, SolveResponse
 from .vision import recognize_expression
 

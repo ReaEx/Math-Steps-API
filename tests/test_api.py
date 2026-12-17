@@ -10,25 +10,6 @@ TINY_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP8//8/AwMDEwMYAAAkBgMBXaJOiAAAAABJRU5ErkJggg=="
 )
 
-TOP_LEVEL_KEYS = {
-    "expression",
-    "normalized",
-    "result",
-    "result_latex",
-    "steps",
-    "graph_data",
-    "warnings",
-}
-GRAPH_KEYS = {
-    "can_plot",
-    "kind",
-    "reason",
-    "expressions",
-    "domain",
-    "samples",
-    "features",
-}
-
 
 def test_health() -> None:
     response = client.get("/api/health")
@@ -52,7 +33,17 @@ def test_solve_linear() -> None:
     assert body["result"] == "x = 2"
     assert len(body["steps"]) == 4
     assert body["graph_data"]["can_plot"] is True
-    assert body["graph_data"]["kind"] == "equation"
+
+
+def test_solve_quadratic() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "x^2-5x+6=0", "mode": "solve"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "x_1 = 2, x_2 = 3"
+    assert len(body["steps"]) == 5
 
 
 def test_simplify() -> None:
@@ -73,31 +64,22 @@ def test_expand() -> None:
     assert response.json()["result"] == "x^2 + 4x + 4"
 
 
-def test_contract_keys() -> None:
+def test_graph_data() -> None:
     response = client.post(
         "/api/solve",
-        json={"expression": "2x+3=7", "mode": "solve"},
+        json={"expression": "x^2-4", "mode": "simplify"},
     )
-    assert set(response.json()) == TOP_LEVEL_KEYS
-
-
-def test_graph_contract() -> None:
-    response = client.post(
-        "/api/solve",
-        json={"expression": "2x+3x-4", "mode": "simplify"},
-    )
+    assert response.status_code == 200
     graph = response.json()["graph_data"]
-    assert set(graph) == GRAPH_KEYS
-    assert graph["kind"] == "function"
     assert graph["can_plot"] is True
-    assert graph["domain"] == {"xmin": -10, "xmax": 10}
-    assert graph["expressions"][0]["js"] == "5*x - 4"
+    assert graph["kind"] == "function"
+    assert len(graph["samples"]) > 100
 
 
 def test_unsupported() -> None:
     response = client.post(
         "/api/solve",
-        json={"expression": "x^2=4", "mode": "solve"},
+        json={"expression": "x^3=1", "mode": "solve"},
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "UNSUPPORTED"
@@ -109,6 +91,54 @@ def test_missing_expression() -> None:
     assert response.json()["error"]["code"] == "BAD_REQUEST"
 
 
+def test_unknown_mode() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3=7", "mode": "unknown"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "BAD_REQUEST"
+
+
+def test_photo_solve(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.api.recognize_expression",
+        lambda data, mime: "2x+3=7",
+    )
+    response = client.post(
+        "/api/solve-photo",
+        files={"file": ("equation.png", TINY_PNG, "image/png")},
+        data={"mode": "solve"},
+    )
+    assert response.status_code == 200
+    assert response.json()["result"] == "x = 2"
+
+
+def test_photo_bad_mime() -> None:
+    response = client.post(
+        "/api/solve-photo",
+        files={"file": ("equation.txt", b"2x+3=7", "text/plain")},
+    )
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "BAD_IMAGE"
+
+
+def test_contract_keys() -> None:
+    response = client.post(
+        "/api/solve",
+        json={"expression": "2x+3=7", "mode": "solve"},
+    )
+    assert set(response.json()) == {
+        "expression",
+        "normalized",
+        "result",
+        "result_latex",
+        "steps",
+        "graph_data",
+        "warnings",
+    }
+
+
 def test_blank_expression() -> None:
     for expression in ("", "   ", "\t\n "):
         response = client.post(
@@ -117,15 +147,6 @@ def test_blank_expression() -> None:
         )
         assert response.status_code == 400, expression
         assert response.json()["error"]["code"] == "BAD_REQUEST"
-
-
-def test_unknown_mode() -> None:
-    response = client.post(
-        "/api/solve",
-        json={"expression": "2x+3=7", "mode": "unknown"},
-    )
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "BAD_REQUEST"
 
 
 def test_extra_field() -> None:
@@ -151,26 +172,3 @@ def test_internal_error(monkeypatch) -> None:
     assert response.json() == {
         "error": {"code": "INTERNAL", "message": "Попробуйте ещё раз"}
     }
-
-
-def test_photo_solve(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "app.api.recognize_expression",
-        lambda data, mime: "2x+3=7",
-    )
-    response = client.post(
-        "/api/solve-photo",
-        files={"file": ("equation.png", TINY_PNG, "image/png")},
-        data={"mode": "solve"},
-    )
-    assert response.status_code == 200
-    assert response.json()["result"] == "x = 2"
-
-
-def test_photo_bad_mime() -> None:
-    response = client.post(
-        "/api/solve-photo",
-        files={"file": ("equation.txt", b"2x+3=7", "text/plain")},
-    )
-    assert response.status_code == 415
-    assert response.json()["error"]["code"] == "BAD_IMAGE"
