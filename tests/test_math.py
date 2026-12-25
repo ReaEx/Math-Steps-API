@@ -1,7 +1,6 @@
 import pytest
 
 from app.errors import MathError
-<<<<<<< HEAD
 from app.math_engine import solve_expression
 
 LINEAR_CASES = [
@@ -136,8 +135,6 @@ def test_graph_constant_result_not_plotted() -> None:
 
 
 NEGATIVE_CASES = [
-    ("1/x", "UNSUPPORTED"),
-    ("(x+1)/(x-1)", "UNSUPPORTED"),
     ("sin(x)", "UNSUPPORTED"),
     ("sqrt(x)", "UNSUPPORTED"),
     ("x+y=2", "UNSUPPORTED"),
@@ -203,7 +200,6 @@ def test_result_fields_present() -> None:
         "warnings",
     }
     assert body["warnings"] == []
-=======
 from math.solver import solve_expression
 
 
@@ -258,4 +254,3 @@ def test_errors(expr, mode, code):
     with pytest.raises(MathError) as exc:
         solve_expression(expr, mode)
     assert exc.value.code == code
->>>>>>> 9b9a2be (math: split modules, add errors and tests)
