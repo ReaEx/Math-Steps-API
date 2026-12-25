@@ -200,6 +200,7 @@ def test_result_fields_present() -> None:
         "warnings",
     }
     assert body["warnings"] == []
+
 from math.solver import solve_expression
 
 
