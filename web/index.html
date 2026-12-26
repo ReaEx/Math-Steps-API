@@ -5,28 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Math Steps API</title>
   <link rel="stylesheet" href="style.css" />
-
-  <link rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
-  <script defer
-          src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-  <script defer
-          src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
-
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/mathjs@12.4.1/lib/browser/math.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/function-plot@1.24.4/dist/function-plot.js"></script>
-
   <script defer src="app.js"></script>
 </head>
 <body>
   <header class="header">
     <h1>Math Steps API</h1>
-    <p class="subtitle">
-      Загрузите фото или введите уравнение — покажем ответ и объяснение
-    </p>
+    <p class="subtitle">Загрузите фото или введите уравнение — покажем ответ и объяснение</p>
   </header>
-
   <main class="layout">
     <section class="panel input-panel" aria-label="Ввод выражения">
       <div class="key-block">
@@ -41,25 +31,17 @@
 
       <div class="photo-block">
         <span class="photo-label">Распознать по фото</span>
-        <input id="photo-input" type="file" accept="image/*"
-               capture="environment" class="visually-hidden" />
-        <label for="photo-input" class="btn btn-upload">
-          Выберите файл
-        </label>
+        <input id="photo-input" type="file" accept="image/*" capture="environment" class="visually-hidden" />
+        <label for="photo-input" class="btn btn-upload">Выберите файл</label>
         <span id="file-name" class="file-name">Файл не выбран</span>
         <div id="photo-preview-wrap" class="photo-preview-wrap hidden">
           <img id="photo-preview" alt="Превью загруженного фото" />
         </div>
-        <button id="photo-btn" class="btn btn-secondary" type="button" disabled>
-          Распознать по фото
-        </button>
+        <button id="photo-btn" class="btn btn-secondary" type="button" disabled>Распознать по фото</button>
       </div>
-
       <div class="expr-block">
         <label for="expression" class="visually-hidden">Выражение</label>
-        <input id="expression" class="expr-input" type="text"
-               placeholder="Например: 2x+3=7 или x^2-5x+6=0"
-               maxlength="300" autocomplete="off" />
+        <input id="expression" class="expr-input" type="text" placeholder="Например: 2x+3=7 или x^2-5x+6=0" maxlength="300" autocomplete="off" />
         <div class="examples">
           <span>Примеры:</span>
           <button class="example" type="button" data-expr="2x+3=7">2x+3=7</button>
@@ -67,57 +49,38 @@
           <button class="example" type="button" data-expr="(x+2)^2">(x+2)^2</button>
         </div>
       </div>
-
       <div class="modes" role="group" aria-label="Режим">
         <button class="mode-btn active" data-mode="solve" type="button">Решить</button>
         <button class="mode-btn" data-mode="simplify" type="button">Упростить</button>
         <button class="mode-btn" data-mode="expand" type="button">Раскрыть</button>
       </div>
-
       <button id="solve-btn" class="btn btn-primary" type="button">Решить</button>
-
       <div id="error-box" class="error-box hidden" role="alert"></div>
     </section>
-
     <section class="panel result-panel" aria-live="polite">
-      <div id="empty-state" class="empty-state">
-        Загрузите фото или введите выражение
-      </div>
-
+      <div id="empty-state" class="empty-state">Загрузите фото или введите выражение</div>
       <div id="loading-state" class="loading-state hidden">
-        <div class="spinner"></div>
-        <span>Считаем…</span>
+        <div class="spinner"></div><span>Считаем…</span>
       </div>
-
       <div id="result-content" class="result-content hidden">
         <div class="tabs" role="tablist">
-          <button class="tab active" data-tab="answer" type="button" role="tab">
-            Ответ
-          </button>
+          <button class="tab active" data-tab="answer" type="button" role="tab">Ответ</button>
           <button class="tab" data-tab="steps" type="button" role="tab">Шаги</button>
-          <button id="graph-tab" class="tab" data-tab="graph" type="button" role="tab">
-            График
-          </button>
+          <button id="graph-tab" class="tab" data-tab="graph" type="button" role="tab">График</button>
         </div>
-
         <div id="tab-answer" class="tab-pane active">
           <div id="answer-normalized" class="normalized"></div>
           <div id="answer-result" class="answer-result"></div>
+          <button id="copy-answer" class="btn btn-secondary copy-btn" type="button">Копировать ответ</button>
         </div>
-
         <div id="tab-steps" class="tab-pane">
           <ol id="steps-list" class="steps-list"></ol>
-          <p id="steps-empty" class="muted hidden">
-            Для этого режима подробные шаги не предусмотрены.
-          </p>
+          <p id="steps-empty" class="muted hidden">Для этого режима подробные шаги не предусмотрены.</p>
         </div>
-
         <div id="tab-graph" class="tab-pane">
           <div id="graph-plot" class="graph-plot"></div>
           <p id="graph-reason" class="muted hidden"></p>
-          <button id="graph-reset" class="btn btn-secondary hidden" type="button">
-            Сбросить вид
-          </button>
+          <button id="graph-reset" class="btn btn-secondary hidden" type="button">Сбросить вид</button>
         </div>
       </div>
     </section>
